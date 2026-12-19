@@ -1,0 +1,70 @@
+name: Check Commit Messages
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  validate-commits:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          
+      - name: Verify Convention
+        run: |
+          check_commit() {
+            local MSG="$1"
+            local FIRST_LINE=$(echo "$MSG" | head -n 1)
+            
+            # Skip initial template commits and standard merges
+            if echo "$FIRST_LINE" | grep -Eq '^(Merge |Initial commit)'; then
+              return 0
+            fi
+            
+            # Check Sprint/Task format and absence of < >
+            if ! echo "$FIRST_LINE" | grep -Pq '^\[SPRINT[0-9]+-[0-9]+\] [^<>]+$'; then
+              echo "Error: Commit message '$FIRST_LINE' does not match [SPRINTn-m] format or contains < >."
+              return 1
+            fi
+            
+            # Check for AI trailer if specified
+            if echo "$MSG" | grep -iwq 'AI'; then
+              if ! echo "$MSG" | grep -Pq '(Co-authored-by:|AI-Assisted:)'; then
+                echo "Error: AI-assisted content requires a valid trailer in commit: '$FIRST_LINE'"
+                return 1
+              fi
+            fi
+            return 0
+          }
+
+          if [ "${{ github.event_name }}" == "pull_request" ]; then
+            echo "Scanning all commits in Pull Request..."
+            COMMITS=$(git rev-list ${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }})
+            
+            FAILED=0
+            for SHA in $COMMITS; do
+              MSG=$(git log -1 --pretty=format:"%B" $SHA)
+              if ! check_commit "$MSG"; then
+                FAILED=1
+              fi
+            done
+            
+            if [ $FAILED -ne 0 ]; then
+              exit 1
+            fi
+            
+          else
+            echo "Scanning latest push commit..."
+            MSG=$(git log -1 --pretty=format:"%B")
+            if ! check_commit "$MSG"; then
+              exit 1
+            fi
+          fi
